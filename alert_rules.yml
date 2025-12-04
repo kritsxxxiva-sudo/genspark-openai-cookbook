@@ -1,0 +1,222 @@
+groups:
+  - name: vllm-fastapi-alerts
+    interval: 30s
+    rules:
+      # High-level service availability
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has been down for more than 1 minute"
+
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value }} errors per second"
+
+      # Performance alerts
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, rate(request_duration_seconds_bucket[5m])) > 2
+        for: 3m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High request latency detected"
+          description: "95th percentile latency is {{ $value }} seconds"
+
+      - alert: SlowRequests
+        expr: histogram_quantile(0.99, rate(request_duration_seconds_bucket[5m])) > 5
+        for: 5m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Very slow requests detected"
+          description: "99th percentile latency is {{ $value }} seconds"
+
+      # Resource utilization alerts
+      - alert: HighCPUUsage
+        expr: rate(container_cpu_usage_seconds_total[5m]) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High CPU usage detected"
+          description: "CPU usage is {{ $value }} (80% threshold)"
+
+      - alert: CriticalCPUUsage
+        expr: rate(container_cpu_usage_seconds_total[5m]) > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Critical CPU usage detected"
+          description: "CPU usage is {{ $value }} (95% threshold)"
+
+      - alert: HighMemoryUsage
+        expr: container_memory_usage_bytes / container_spec_memory_limit_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High memory usage detected"
+          description: "Memory usage is {{ $value }} (85% threshold)"
+
+      - alert: CriticalMemoryUsage
+        expr: container_memory_usage_bytes / container_spec_memory_limit_bytes > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Critical memory usage detected"
+          description: "Memory usage is {{ $value }} (95% threshold)"
+
+      # GPU-specific alerts
+      - alert: HighGPUUtilization
+        expr: nvidia_gpu_utilization_gpu > 90
+        for: 10m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High GPU utilization detected"
+          description: "GPU utilization is {{ $value }}%"
+
+      - alert: GPUMemoryHigh
+        expr: nvidia_gpu_memory_used_bytes / nvidia_gpu_memory_total_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High GPU memory usage detected"
+          description: "GPU memory usage is {{ $value }} (90% threshold)"
+
+      - alert: GPUNotAvailable
+        expr: nvidia_gpu_num_devices == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "No GPU devices available"
+          description: "No NVIDIA GPU devices detected"
+
+      # vLLM-specific alerts
+      - alert: VLLMQueueBacklog
+        expr: vllm:request_queue_size > 100
+        for: 2m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "vLLM request queue backlog"
+          description: "Request queue size is {{ $value }}"
+
+      - alert: VLLMLowThroughput
+        expr: rate(vllm:num_generation_tokens_total[5m]) < 10
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Low vLLM throughput detected"
+          description: "Token generation rate is {{ $value }} tokens/second"
+
+      # FastAPI-specific alerts
+      - alert: HighConcurrentRequests
+        expr: active_requests > 50
+        for: 3m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High concurrent request count"
+          description: "{{ $value }} concurrent requests"
+
+      - alert: RateLimitExceeded
+        expr: rate_limit_exceeded_total > 0
+        for: 1m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Rate limit exceeded"
+          description: "Rate limit exceeded {{ $value }} times"
+
+      # Redis alerts
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Redis is down"
+          description: "Redis server is not responding"
+
+      - alert: RedisHighMemory
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Redis high memory usage"
+          description: "Redis memory usage is {{ $value }} (90% threshold)"
+
+      # Network alerts
+      - alert: HighNetworkErrors
+        expr: rate(container_network_receive_errors_total[5m]) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High network receive errors"
+          description: "Network receive error rate is {{ $value }}"
+
+      - alert: HighNetworkDropped
+        expr: rate(container_network_receive_packets_dropped_total[5m]) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High network packet drops"
+          description: "Network packet drop rate is {{ $value }}"
+
+      # Prometheus-specific alerts
+      - alert: PrometheusTargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "Prometheus target is down"
+          description: "Target {{ $labels.job }} has been down for more than 5 minutes"
+
+      - alert: PrometheusHighQueryLatency
+        expr: prometheus_engine_query_duration_seconds > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High Prometheus query latency"
+          description: "Query latency is {{ $value }} seconds"
