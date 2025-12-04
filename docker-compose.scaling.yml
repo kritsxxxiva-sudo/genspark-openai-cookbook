@@ -1,0 +1,278 @@
+version: '3.8'
+
+services:
+  # Load Balancer
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - fastapi
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # vLLM Instances
+  vllm-primary:
+    build:
+      context: .
+      dockerfile: Dockerfile.vllm
+    environment:
+      - MODEL_NAME=${MODEL_NAME:-lmsys/vicuna-13b-v1.5}
+      - QUANTIZATION=${QUANTIZATION:-bits8}
+      - GPU_MEMORY_UTILIZATION=${GPU_MEMORY_UTILIZATION:-0.85}
+      - MAX_MODEL_LEN=${MAX_MODEL_LEN:-4096}
+      - DTYPE=${DTYPE:-float16}
+      - WORKER_USE_RAY=${WORKER_USE_RAY:-false}
+      - ENGINE_USE_RAY=${ENGINE_USE_RAY:-false}
+      - RAY_PLASMA_STORE_SOCKET_PATH=${RAY_PLASMA_STORE_SOCKET_PATH:-/tmp/ray/session_latest/plasma}
+      - RAY_DEDUP_LOGS=${RAY_DEDUP_LOGS:-0}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./.cache:/root/.cache
+    ports:
+      - "8001:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
+
+  vllm-secondary:
+    build:
+      context: .
+      dockerfile: Dockerfile.vllm
+    environment:
+      - MODEL_NAME=${MODEL_NAME:-lmsys/vicuna-13b-v1.5}
+      - QUANTIZATION=${QUANTIZATION:-bits8}
+      - GPU_MEMORY_UTILIZATION=${GPU_MEMORY_UTILIZATION:-0.85}
+      - MAX_MODEL_LEN=${MAX_MODEL_LEN:-4096}
+      - DTYPE=${DTYPE:-float16}
+      - WORKER_USE_RAY=${WORKER_USE_RAY:-false}
+      - ENGINE_USE_RAY=${ENGINE_USE_RAY:-false}
+      - RAY_PLASMA_STORE_SOCKET_PATH=${RAY_PLASMA_STORE_SOCKET_PATH:-/tmp/ray/session_latest/plasma}
+      - RAY_DEDUP_LOGS=${RAY_DEDUP_LOGS:-0}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./.cache:/root/.cache
+    ports:
+      - "8002:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
+
+  # FastAPI Instances
+  fastapi-primary:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - VLLM_BASE_URL=http://vllm-primary:8000/v1
+      - API_KEY=${API_KEY:-your-secret-api-key}
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-60}
+      - MAX_CONCURRENT_REQUESTS=${MAX_CONCURRENT_REQUESTS:-100}
+      - ENABLE_BATCHING=${ENABLE_BATCHING:-true}
+      - BATCH_SIZE=${BATCH_SIZE:-32}
+      - BATCH_TIMEOUT=${BATCH_TIMEOUT:-0.1}
+      - CACHE_SIZE=${CACHE_SIZE:-1000}
+      - CACHE_TTL=${CACHE_TTL:-3600}
+      - ENABLE_STREAMING=${ENABLE_STREAMING:-true}
+      - STREAM_TIMEOUT=${STREAM_TIMEOUT:-30}
+      - SAFETY_FILTER_ENABLED=${SAFETY_FILTER_ENABLED:-true}
+      - PII_DETECTION_ENABLED=${PII_DETECTION_ENABLED:-true}
+      - AUDIT_LOG_ENABLED=${AUDIT_LOG_ENABLED:-true}
+      - METRICS_ENABLED=${METRICS_ENABLED:-true}
+      - PROMETHEUS_PORT=${PROMETHEUS_PORT:-9090}
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    ports:
+      - "8081:8080"
+    depends_on:
+      - vllm-primary
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
+
+  fastapi-secondary:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - VLLM_BASE_URL=http://vllm-secondary:8000/v1
+      - API_KEY=${API_KEY:-your-secret-api-key}
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-60}
+      - MAX_CONCURRENT_REQUESTS=${MAX_CONCURRENT_REQUESTS:-100}
+      - ENABLE_BATCHING=${ENABLE_BATCHING:-true}
+      - BATCH_SIZE=${BATCH_SIZE:-32}
+      - BATCH_TIMEOUT=${BATCH_TIMEOUT:-0.1}
+      - CACHE_SIZE=${CACHE_SIZE:-1000}
+      - CACHE_TTL=${CACHE_TTL:-3600}
+      - ENABLE_STREAMING=${ENABLE_STREAMING:-true}
+      - STREAM_TIMEOUT=${STREAM_TIMEOUT:-30}
+      - SAFETY_FILTER_ENABLED=${SAFETY_FILTER_ENABLED:-true}
+      - PII_DETECTION_ENABLED=${PII_DETECTION_ENABLED:-true}
+      - AUDIT_LOG_ENABLED=${AUDIT_LOG_ENABLED:-true}
+      - METRICS_ENABLED=${METRICS_ENABLED:-true}
+      - PROMETHEUS_PORT=${PROMETHEUS_PORT:-9090}
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    ports:
+      - "8082:8080"
+    depends_on:
+      - vllm-secondary
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
+
+  # Redis for distributed caching
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 2gb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - vllm-network
+    restart: unless-stopped
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    depends_on:
+      - prometheus
+    networks:
+      - vllm-network
+    restart: unless-stopped
+
+  # Jaeger for distributed tracing
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16686:16686"
+      - "14268:14268"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks:
+      - vllm-network
+    restart: unless-stopped
+
+  # Alert Manager
+  alertmanager:
+    image: prom/alertmanager:latest
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    networks:
+      - vllm-network
+    restart: unless-stopped
+
+networks:
+  vllm-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+  grafana_data:

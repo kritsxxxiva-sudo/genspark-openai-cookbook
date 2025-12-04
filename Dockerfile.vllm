@@ -1,0 +1,51 @@
+# vLLM-specific Dockerfile
+FROM nvidia/cuda:12.1-devel-ubuntu22.04
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    python3 \
+    python3-pip \
+    python3-dev \
+    build-essential \
+    git \
+    wget \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set Python3 as default
+RUN ln -sf /usr/bin/python3 /usr/bin/python
+
+# Install vLLM with specific version
+RUN pip install vllm==0.2.2 --no-cache-dir
+
+# Create non-root user
+RUN useradd -m -u 1000 vllmuser
+
+# Set working directory
+WORKDIR /app
+
+# Create startup script
+RUN echo '#!/bin/bash\n\
+vllm serve \n\
+  --model ${MODEL_NAME:-lmsys/vicuna-13b-v1.5} \n\
+  --dtype auto \n\
+  --quantization ${QUANTIZATION:-bits8} \n\
+  --max-model-len ${MAX_MODEL_LEN:-4096} \n\
+  --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.9} \n\
+  --api-key ${API_KEY:-sk-local-test} \n\
+  --host 0.0.0.0 \n\
+  --port 8000\n\
+' > /app/start_vllm.sh && chmod +x /app/start_vllm.sh
+
+# Switch to non-root user
+USER vllmuser
+
+# Expose port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=30s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Start vLLM
+CMD ["/app/start_vllm.sh"]
